@@ -42,14 +42,21 @@ public class AgentController {
     // 流式问答：agent:use；请求体原样透传并注入身份与 requestId，Agent 未启用时 503。
     @PostMapping(value="/chat/stream",produces=MediaType.TEXT_EVENT_STREAM_VALUE)
     public StreamingResponseBody stream(@RequestBody String raw){check();Map<String,Object> body=identity(parse(raw));String requestId=MDC.get("requestId");return output->relay("/api/chat/stream",body,requestId,output);}
-    // 断线续答：agent:use；按 threadId 接续上次流，归属由 Agent 侧按 user_id 隔离，本类不再校验。
+    // 断线续答：agent:use；按 threadId 接续上次流，先校验会话，再由 Agent 核对检查点。
     @PostMapping(value="/chat/{threadId}/resume",produces=MediaType.TEXT_EVENT_STREAM_VALUE)
-    public StreamingResponseBody resume(@PathVariable String threadId,@RequestBody String raw){check();Map<String,Object> body=identity(parse(raw));String requestId=MDC.get("requestId");return output->relay("/api/chat/"+threadId+"/resume",body,requestId,output);}
+    public StreamingResponseBody resume(@PathVariable String threadId,@RequestBody String raw){
+        check();
+        if(!owns(threadId, SecurityUtils.currentUser()))
+            throw new BusinessException(HttpStatus.NOT_FOUND,"会话不存在");
+        Map<String,Object> body=identity(parse(raw));
+        String requestId=MDC.get("requestId");
+        return output->relay("/api/chat/"+threadId+"/resume",body,requestId,output);
+    }
     // 会话列表：agent:use；只查当前用户 id 的历史索引，返回该用户全部会话。
     @GetMapping("/history") public ApiResponse<Object> history(){check();CurrentUser u=SecurityUtils.currentUser();Object data=client.get().uri(uri->uri.path("/api/history").queryParam("user_id",u.id()).build()).header("X-Internal-Token",token).retrieve().bodyToMono(Object.class).block(Duration.ofSeconds(10));return ApiResponse.ok(data);}
     // 会话消息 / 删除会话：agent:use；先确认 threadId 属于当前用户，否则 404，避免泄露会话存在性。
-    @GetMapping("/history/{threadId}") public ApiResponse<Object> historyMessages(@PathVariable String threadId){check();CurrentUser u=SecurityUtils.currentUser();if(!owns(threadId,u))throw new BusinessException(HttpStatus.NOT_FOUND,"会话不存在");Object data=client.get().uri("/api/history/{id}/messages",threadId).header("X-Internal-Token",token).retrieve().bodyToMono(Object.class).block(Duration.ofSeconds(10));return ApiResponse.ok(data);}
-    @DeleteMapping("/history/{threadId}") public ApiResponse<Map<String,Object>> deleteHistory(@PathVariable String threadId){check();CurrentUser u=SecurityUtils.currentUser();if(!owns(threadId,u))throw new BusinessException(HttpStatus.NOT_FOUND,"会话不存在");client.delete().uri("/api/history/{id}",threadId).header("X-Internal-Token",token).retrieve().bodyToMono(Object.class).block(Duration.ofSeconds(10));return ApiResponse.ok(Map.of("threadId",threadId,"deleted",true));}
+    @GetMapping("/history/{threadId}") public ApiResponse<Object> historyMessages(@PathVariable String threadId){check();CurrentUser u=SecurityUtils.currentUser();if(!owns(threadId,u))throw new BusinessException(HttpStatus.NOT_FOUND,"会话不存在");Object data=client.get().uri("/api/history/{id}/messages",threadId).header("X-User-Id",u.id().toString()).header("X-Internal-Token",token).retrieve().bodyToMono(Object.class).block(Duration.ofSeconds(10));return ApiResponse.ok(data);}
+    @DeleteMapping("/history/{threadId}") public ApiResponse<Map<String,Object>> deleteHistory(@PathVariable String threadId){check();CurrentUser u=SecurityUtils.currentUser();if(!owns(threadId,u))throw new BusinessException(HttpStatus.NOT_FOUND,"会话不存在");client.delete().uri("/api/history/{id}",threadId).header("X-User-Id",u.id().toString()).header("X-Internal-Token",token).retrieve().bodyToMono(Object.class).block(Duration.ofSeconds(10));return ApiResponse.ok(Map.of("threadId",threadId,"deleted",true));}
     // 沙箱产物下载：agent:use；文件名去掉斜杠后代理下载，产物只保留最近一次运行，取不到即 404。
     @GetMapping("/files/{fileName}") public ResponseEntity<byte[]> file(@PathVariable String fileName){check();String safe=fileName.replace("/","").replace("\\","");if(safe.isBlank())throw new BusinessException(HttpStatus.BAD_REQUEST,"文件名无效");try{HttpRequest request=HttpRequest.newBuilder(URI.create(baseUrl+"/api/download/"+URLEncoder.encode(safe,StandardCharsets.UTF_8).replace("+","%20"))).timeout(Duration.ofSeconds(60)).header("X-Internal-Token",token).GET().build();HttpResponse<byte[]> response=proxy.send(request,HttpResponse.BodyHandlers.ofByteArray());if(response.statusCode()/100!=2)throw new BusinessException(HttpStatus.NOT_FOUND,"文件不存在或已过期（沙箱产物只保留在最近一次运行中）");String encoded=URLEncoder.encode(safe,StandardCharsets.UTF_8).replace("+","%20");return ResponseEntity.ok().contentType(mediaType(safe)).header(HttpHeaders.CONTENT_DISPOSITION,"inline; filename*=UTF-8''"+encoded).body(response.body());}catch(BusinessException e){throw e;}catch(Exception e){log.error("Agent file relay failed: {}",e.toString(),e);throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"文件暂时无法下载");}}
     // 启用状态：agent:use；只回 enabled 开关，供前端决定是否显示助手入口。

@@ -75,7 +75,7 @@ async function selectConversation(conversation: Dict) {
       .filter((m: Dict) => m.role === 'user' || m.role === 'assistant')
       .map((m: Dict) => ({ role: m.role, content: m.content || '', toolCalls: m.toolCalls || m.tool_calls || [] }))
     todos.value = []
-    interrupt.value = null
+    interrupt.value = data.interrupt || null
     phase.value = 'done'
     phaseLabel.value = '历史会话'
     scrollToBottom()
@@ -122,6 +122,8 @@ async function send() {
 
 // 中断续跑：批准、拒绝、补充信息都走这里，payload 原样回传给 Agent
 async function resume(payload: Record<string, unknown>) {
+  if (!interrupt.value || loading.value) return
+  payload = { ...payload, interrupt_id: interrupt.value.interrupt_id }
   interrupt.value = null
   supplement.value = ''
   await startStream(`/api/v1/ai/chat/${threadId.value}/resume`, { resume: payload })
@@ -344,11 +346,13 @@ function markdown(text: string) {
           </section>
           <section v-if="interrupt?.interrupt_type === 'hitl_approval'" class="interrupt approval">
             <h3>需要人工确认</h3>
-            <p>Agent 请求执行写操作：<b>{{ interrupt.tool_name || '业务操作' }}</b></p>
-            <pre>{{ json(interrupt.order_data || interrupt.tool_args) }}</pre>
+            <div v-for="(action, i) in interrupt.actions" :key="i">
+              <p>{{ i + 1 }}. <b>{{ action.name }}</b></p>
+              <pre>{{ json(action.args) }}</pre>
+            </div>
             <div>
-              <el-button type="success" @click="resume({ decisions: [{ type: 'approve' }] })">批准执行</el-button>
-              <el-button type="danger" plain @click="resume({ decisions: [{ type: 'reject' }] })">拒绝</el-button>
+              <el-button type="success" @click="resume({ decisions: interrupt.actions?.map(() => ({ type: 'approve' })) })">全部批准</el-button>
+              <el-button type="danger" plain @click="resume({ decisions: interrupt.actions?.map(() => ({ type: 'reject' })) })">全部拒绝</el-button>
             </div>
           </section>
           <section v-if="interrupt?.interrupt_type === 'order_info_supplement'" class="interrupt supplement">

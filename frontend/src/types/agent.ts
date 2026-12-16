@@ -13,6 +13,8 @@ export interface AgentTodo { id:string; content:string; status:string }
  * 两种中断在 resume 时组装的 payload 不同，前端只负责原样回传。
  */
 export interface AgentInterrupt {
+  interrupt_id:string
+  actions?:{name:string; args:Record<string,unknown>}[]
   interrupt_type:'hitl_approval'|'order_info_supplement'
   tool_name?:string
   tool_args?:Record<string,unknown>
