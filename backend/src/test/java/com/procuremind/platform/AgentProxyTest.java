@@ -43,6 +43,13 @@ class AgentProxyTest {
         SecurityContextHolder.clearContext();
     }
 
+    @Test void downloadsCarryIdentityAndDisableActiveContentPreview() {
+        assertThrows(BusinessException.class, () -> proxy.file("unowned.html"));
+        var result = proxy.file("a".repeat(32)+"_图表.html");
+        assertEquals("7",forwarded.get());
+        assertTrue(result.getHeaders().getContentDisposition().isAttachment());
+    }
+
     @Test void onlyOwnThreadsCanResume() {
         assertThrows(BusinessException.class, () -> proxy.resume("other","{}"));
         assertNotNull(proxy.resume("mine","{}"));

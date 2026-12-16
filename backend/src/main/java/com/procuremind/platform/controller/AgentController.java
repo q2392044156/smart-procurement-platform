@@ -57,8 +57,34 @@ public class AgentController {
     // 会话消息 / 删除会话：agent:use；先确认 threadId 属于当前用户，否则 404，避免泄露会话存在性。
     @GetMapping("/history/{threadId}") public ApiResponse<Object> historyMessages(@PathVariable String threadId){check();CurrentUser u=SecurityUtils.currentUser();if(!owns(threadId,u))throw new BusinessException(HttpStatus.NOT_FOUND,"会话不存在");Object data=client.get().uri("/api/history/{id}/messages",threadId).header("X-User-Id",u.id().toString()).header("X-Internal-Token",token).retrieve().bodyToMono(Object.class).block(Duration.ofSeconds(10));return ApiResponse.ok(data);}
     @DeleteMapping("/history/{threadId}") public ApiResponse<Map<String,Object>> deleteHistory(@PathVariable String threadId){check();CurrentUser u=SecurityUtils.currentUser();if(!owns(threadId,u))throw new BusinessException(HttpStatus.NOT_FOUND,"会话不存在");client.delete().uri("/api/history/{id}",threadId).header("X-User-Id",u.id().toString()).header("X-Internal-Token",token).retrieve().bodyToMono(Object.class).block(Duration.ofSeconds(10));return ApiResponse.ok(Map.of("threadId",threadId,"deleted",true));}
-    // 沙箱产物下载：agent:use；文件名去掉斜杠后代理下载，产物只保留最近一次运行，取不到即 404。
-    @GetMapping("/files/{fileName}") public ResponseEntity<byte[]> file(@PathVariable String fileName){check();String safe=fileName.replace("/","").replace("\\","");if(safe.isBlank())throw new BusinessException(HttpStatus.BAD_REQUEST,"文件名无效");try{HttpRequest request=HttpRequest.newBuilder(URI.create(baseUrl+"/api/download/"+URLEncoder.encode(safe,StandardCharsets.UTF_8).replace("+","%20"))).timeout(Duration.ofSeconds(60)).header("X-Internal-Token",token).GET().build();HttpResponse<byte[]> response=proxy.send(request,HttpResponse.BodyHandlers.ofByteArray());if(response.statusCode()/100!=2)throw new BusinessException(HttpStatus.NOT_FOUND,"文件不存在或已过期（沙箱产物只保留在最近一次运行中）");String encoded=URLEncoder.encode(safe,StandardCharsets.UTF_8).replace("+","%20");return ResponseEntity.ok().contentType(mediaType(safe)).header(HttpHeaders.CONTENT_DISPOSITION,"inline; filename*=UTF-8''"+encoded).body(response.body());}catch(BusinessException e){throw e;}catch(Exception e){log.error("Agent file relay failed: {}",e.toString(),e);throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"文件暂时无法下载");}}
+    // 产物归属由 Harness 按当前认证用户和文件标识校验。
+    @GetMapping("/files/{fileName}")
+    public ResponseEntity<byte[]> file(@PathVariable String fileName) {
+        check();
+        if (!fileName.matches("[a-f0-9]{32}_[^/\\\\]+")) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "文件不存在或已过期");
+        }
+        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl+"/api/download/"+encoded))
+                .timeout(Duration.ofSeconds(60))
+                .header("X-Internal-Token", token)
+                .header("X-User-Id", SecurityUtils.currentUser().id().toString()).GET().build();
+        try {
+            var response = proxy.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode()!=200) {
+                throw new BusinessException(HttpStatus.NOT_FOUND,"文件不存在或已过期");
+            }
+            MediaType type = mediaType(fileName);
+            boolean preview = List.of("image/png","image/jpeg","image/gif","image/webp").contains(type.toString());
+            return ResponseEntity.ok().contentType(type).cacheControl(CacheControl.noStore())
+                    .header("X-Content-Type-Options","nosniff")
+                    .header(HttpHeaders.CONTENT_DISPOSITION,(preview ? "inline" : "attachment")
+                            + "; filename*=UTF-8''"+encoded).body(response.body());
+        } catch (java.io.IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"文件暂时无法下载");
+        }
+    }
     // 启用状态：agent:use；只回 enabled 开关，供前端决定是否显示助手入口。
     @GetMapping("/status") public ApiResponse<Map<String,Object>> status(){return ApiResponse.ok(Map.of("enabled",enabled));}
     private boolean owns(String threadId,CurrentUser u){Map<?,?> index=client.get().uri(uri->uri.path("/api/history").queryParam("user_id",u.id()).build()).header("X-Internal-Token",token).retrieve().bodyToMono(Map.class).block(Duration.ofSeconds(10));return index!=null&&index.get("conversations") instanceof List<?> list&&list.stream().filter(Map.class::isInstance).map(Map.class::cast).anyMatch(x->threadId.equals(String.valueOf(x.get("thread_id"))));}
