@@ -27,7 +27,25 @@ jobs:
           cache: maven
       - name: mvn test
         working-directory: backend
-        run: mvn -B -ntp test
+        shell: bash
+        run: |
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          update=()
+          for delay in 0 30 90; do
+            if (( delay > 0 )); then
+              echo "::warning::Maven Central 限流，等待 ${delay} 秒后重试依赖下载"
+              sleep "$delay"
+              update=(-U)
+            fi
+            if mvn -B -ntp "${update[@]}" test 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eq '\[(ERROR|FATAL)\].*Could not transfer artifact .*repo\.maven\.apache\.org/.*(status code: 429|Too Many Requests)' "$log"; then
+              exit 1
+            fi
+          done
+          exit 1
       - name: 上传 JaCoCo 覆盖率报告
         if: always()
         uses: actions/upload-artifact@v4
