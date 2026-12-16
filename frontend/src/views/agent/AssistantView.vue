@@ -120,10 +120,11 @@ async function send() {
   if (!text || loading.value || interrupt.value) return
   input.value = ''
   messages.value.push({ role: 'user', content: text })
+  // 同一会话的多轮消息共用 thread_id，Harness 用它查找对应的执行检查点。
   await startStream('/api/v1/ai/chat/stream', { message: text, thread_id: threadId.value })
 }
 
-// 中断续跑：批准、拒绝、补充信息都走这里，payload 原样回传给 Agent
+// 恢复时同时传会话 ID 和中断标识，后者让 Harness 能识别过期的确认或补充信息。
 async function resume(payload: Record<string, unknown>) {
   if (!interrupt.value || loading.value) return
   decisions.value = []
@@ -160,6 +161,7 @@ async function startStream(url: string, body: Dict) {
   controller.value = abortController
   const parser = new SseParser()
   try {
+    // 发送消息和恢复执行都用 fetch 读取响应流，绕过了 Axios 拦截器，需自行携带登录令牌。
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('pm_access_token')}` },
@@ -171,6 +173,7 @@ async function startStream(url: string, body: Dict) {
       throw new Error(error.message || 'AI助手不可用')
     }
     const reader = response.body?.getReader()
+    // 一个网络块可能只含半个汉字或半条事件。解码器保留未完成的字节，解析器保留未结束的事件。
     const decoder = new TextDecoder()
     while (reader) {
       const { done, value } = await reader.read()
@@ -252,6 +255,7 @@ function handleEvent(event: AgentEvent, reply: AgentMessage) {
       reply.content += `\n${String(event.message || 'Agent执行错误')}`
       break
     case 'done':
+      // done 只表示本次流结束。若图在等待人工确认，保留确认面板和当前提示。
       threadId.value = String(event.thread_id || threadId.value)
       if (!event.interrupted) {
         phase.value = 'done'

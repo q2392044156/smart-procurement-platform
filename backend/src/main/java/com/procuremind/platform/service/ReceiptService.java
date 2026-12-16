@@ -116,6 +116,7 @@ public class ReceiptService {
             String serialJson = write(input.serialNumbers());
             mapper.insertReceiptItem(receiptId, input.orderItemId(), materialId, input.quantity(), input.batchNo(), serialJson, user);
             Long receiptItemId = mapper.lastInsertId();
+            // SQL 再按最新累计收货量限制本次增量。若没有更新到明细，抛异常回滚本次收货，避免多记库存。
             if (mapper.increaseReceived(input.orderItemId(), input.quantity(), user) != 1) {
                 throw new BusinessException(HttpStatus.CONFLICT, "订单明细已被并发更新，请重试");
             }
@@ -132,6 +133,7 @@ public class ReceiptService {
                     }
                 }
             }
+            // 流水同时记录本次入库量和该笔入库后的库存余额，后者来自版本校验成功的那次更新。
             mapper.insertLedger(r.warehouseId(), materialId, receiptId, input.quantity(), balance, input.batchNo(), user, key);
         }
 

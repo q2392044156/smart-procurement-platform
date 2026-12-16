@@ -42,7 +42,7 @@ public class AgentController {
     // 流式问答：agent:use；请求体原样透传并注入身份与 requestId，Agent 未启用时 503。
     @PostMapping(value="/chat/stream",produces=MediaType.TEXT_EVENT_STREAM_VALUE)
     public StreamingResponseBody stream(@RequestBody String raw){check();Map<String,Object> body=identity(parse(raw));String requestId=MDC.get("requestId");return output->relay("/api/chat/stream",body,requestId,output);}
-    // 断线续答：agent:use；按 threadId 接续上次流，先校验会话，再由 Agent 核对检查点。
+    // 人工确认或补充信息后恢复执行。平台校验会话归属，Harness 再校验本次中断标识。
     @PostMapping(value="/chat/{threadId}/resume",produces=MediaType.TEXT_EVENT_STREAM_VALUE)
     public StreamingResponseBody resume(@PathVariable String threadId,@RequestBody String raw){
         check();
@@ -75,6 +75,7 @@ public class AgentController {
                 throw new BusinessException(HttpStatus.NOT_FOUND,"文件不存在或已过期");
             }
             MediaType type = mediaType(fileName);
+            // 只允许下列位图在页面内展示。SVG、HTML 等可含脚本的文件统一作为附件下载。
             boolean preview = List.of("image/png","image/jpeg","image/gif","image/webp").contains(type.toString());
             return ResponseEntity.ok().contentType(type).cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options","nosniff")
@@ -89,6 +90,7 @@ public class AgentController {
     @GetMapping("/status") public ApiResponse<Map<String,Object>> status(){return ApiResponse.ok(Map.of("enabled",enabled));}
     private boolean owns(String threadId,CurrentUser u){Map<?,?> index=client.get().uri(uri->uri.path("/api/history").queryParam("user_id",u.id()).build()).header("X-Internal-Token",token).retrieve().bodyToMono(Map.class).block(Duration.ofSeconds(10));return index!=null&&index.get("conversations") instanceof List<?> list&&list.stream().filter(Map.class::isInstance).map(Map.class::cast).anyMatch(x->threadId.equals(String.valueOf(x.get("thread_id"))));}
     private MediaType mediaType(String name){String lower=name.toLowerCase();switch(lower.substring(lower.lastIndexOf('.')+1)){case "png":return MediaType.IMAGE_PNG;case "jpg":case "jpeg":return MediaType.IMAGE_JPEG;case "gif":return MediaType.IMAGE_GIF;case "webp":return MediaType.parseMediaType("image/webp");case "svg":return MediaType.parseMediaType("image/svg+xml");case "pdf":return MediaType.APPLICATION_PDF;case "json":return MediaType.APPLICATION_JSON;case "html":return MediaType.TEXT_HTML;case "csv":return MediaType.parseMediaType("text/csv");case "md":case "txt":return MediaType.parseMediaType("text/plain;charset=UTF-8");default:return MediaType.APPLICATION_OCTET_STREAM;}}
+    // 在请求线程中用登录信息覆盖客户端传来的身份。异步转发时从请求体取用户 ID，避免依赖原线程的上下文。
     private Map<String,Object> identity(Map<String,Object> input){CurrentUser u=SecurityUtils.currentUser();Map<String,Object>b=new HashMap<>(input);b.put("user_id",u.id().toString());b.put("username",u.username());b.put("request_id",MDC.get("requestId"));return b;}
     @SuppressWarnings("unchecked")
     private Map<String,Object> parse(String raw){try{return raw==null||raw.isBlank()?new HashMap<>():mapper.readValue(raw,Map.class);}catch(Exception e){throw new BusinessException(HttpStatus.BAD_REQUEST,"请求参数格式错误");}}
@@ -103,6 +105,7 @@ public class AgentController {
                     .header("X-Request-Id",requestId==null?"":requestId)
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body),StandardCharsets.UTF_8))
                     .build();
+            // 逐块转发 SSE，避免等整轮对话结束才把进度和人工确认事件交给浏览器。
             HttpResponse<InputStream> response=proxy.send(request,HttpResponse.BodyHandlers.ofInputStream());
             if(response.statusCode()/100!=2)throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"AI助手暂时不可用");
             try(InputStream in=response.body()){in.transferTo(output);output.flush();}

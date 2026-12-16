@@ -47,6 +47,7 @@ public class InternalAgentAuthenticationFilter extends OncePerRequestFilter {
         if(token==null){reject(response,HttpServletResponse.SC_UNAUTHORIZED,"缺少内部令牌");return;}
         byte[] supplied=token.getBytes(StandardCharsets.UTF_8);
         if(!MessageDigest.isEqual(expected,supplied)){reject(response,HttpServletResponse.SC_UNAUTHORIZED,"内部令牌无效");return;}
+        // 内部令牌只验证调用方。工具代表哪位用户操作、该用户能访问哪些业务接口，仍由平台核验。
         try{Long userId=Long.valueOf(request.getHeader("X-User-Id"));CurrentUser user=users.current(userId);if(!authorized(request,user)){reject(response,HttpServletResponse.SC_FORBIDDEN,"无权访问该业务接口");return;}var authorities=Stream.concat(user.roles().stream().map(v->new SimpleGrantedAuthority("ROLE_"+v)),user.permissions().stream().map(SimpleGrantedAuthority::new)).toList();SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user,null,authorities));chain.doFilter(request,response);}catch(NumberFormatException e){reject(response,HttpServletResponse.SC_UNAUTHORIZED,"内部用户身份无效");}catch(com.procuremind.platform.exception.BusinessException e){reject(response,HttpServletResponse.SC_UNAUTHORIZED,"内部用户身份无效");}finally{SecurityContextHolder.clearContext();}
     }
     /** 直接写回 JSON，避免 sendError 触发 /error 二次派发后被安全链改写成 401。 */

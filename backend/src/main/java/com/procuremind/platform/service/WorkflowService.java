@@ -59,6 +59,7 @@ public class WorkflowService {
     /** 我已办：历史任务按办理人查，已完成的取最近 100 条，不再分页（首页/角标用途）。 */
     public List<Map<String,Object>> done(){String id=SecurityUtils.currentUser().id().toString();return history.createHistoricTaskInstanceQuery().taskAssignee(id).finished().orderByHistoricTaskInstanceEndTime().desc().listPage(0,100).stream().map(this::taskMap).toList();}
     /**
+     * 这里处理采购单据的流程审批。助手里的人工确认只授权执行工具，不能代替 Flowable 的审批节点。
      * 通过：先校验候选人身份与数据范围 → 认领任务（避免并发重复处理）→ 记录意见 → 完成任务；
      * 若流程已无活动实例说明这是最后一个节点，此时把业务单据置 APPROVED，否则等后续节点继续。
      */

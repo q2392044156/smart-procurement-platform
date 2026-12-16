@@ -148,6 +148,7 @@ public class RequisitionService {
         if (!EDITABLE_STATUSES.contains(row.status())) {
             throw new BusinessException(HttpStatus.CONFLICT, "当前状态不能提交");
         }
+        // 预算占用按单据状态汇总。校验时申请仍是草稿或被驳回，本次金额尚未计入占用额。
         budget.check(row.departmentId(), row.budgetAmount());
         String processId = workflow.startRequisition(id, row.budgetAmount(),
                 SecurityUtils.currentUser());
@@ -156,7 +157,7 @@ public class RequisitionService {
     }
 
     /**
-     * 取消：仅申请人可取消（管理员在此不放开），状态须在可取消集合内。
+     * 取消：申请人或 ADMIN 可操作，状态须在可取消集合内。
      * 处于审批中的单据先按业务键终止所有活动流程实例，再改本地状态，避免流程与单据状态脱节。
      */
     @Transactional

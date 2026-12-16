@@ -139,6 +139,7 @@ public class PurchaseOrderService {
             mapper.insertItem(id, materialId, (BigDecimal) i.get("quantity"), priceOf(i, r.priceOverrides()),
                     r.taxRate(), null, user);
         }
+        // 转单后仍按来源申请的预算金额统计占用，BudgetService 汇总订单时只计算无来源申请的直采单。
         mapper.markRequisitionConverted(requisitionId, user);
         return id;
     }

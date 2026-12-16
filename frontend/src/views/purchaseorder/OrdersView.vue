@@ -132,7 +132,7 @@ function validateReceipt() {
   }
 }
 
-// 提交收货：前端先校验，成功后关弹窗并刷新；幂等键保证重复点击不会重复入账
+// 提交前先检查表单。弹窗打开后剩余数量可能变化，最终以服务端锁定订单明细后的校验为准。
 async function receive() {
   const error = validateReceipt()
   if (error) {
@@ -150,6 +150,7 @@ async function receive() {
   }
   receiving.value = true
   try {
+    // 每次提交生成新键。只有复用同一键的请求（如刷新令牌后重发）才能取回上次收货结果。
     await http.post('/receipts', payload, { headers: { 'Idempotency-Key': crypto.randomUUID() } })
     ElMessage.success('收货与库存入账成功')
     receiveDialog.value = false

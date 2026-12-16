@@ -69,6 +69,7 @@ public class IdempotencyService {
                 String status = String.valueOf(row.get("status"));
                 boolean stale = ((Number) row.get("stale")).intValue() == 1;
                 if ("COMPLETED".equals(status)) {
+                    // 已完成的显式键始终重放原结果。只有自动指纹过期后，相同内容才可再次执行业务。
                     if (auto && stale) { remove(key, userId, operation); continue; }
                     return readResponse(row.get("response_json"));
                 }

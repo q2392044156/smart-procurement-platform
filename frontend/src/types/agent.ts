@@ -42,6 +42,7 @@ export class SseParser {
       let type='message';const data:string[]=[]
       for(const line of block.split('\n')){if(line.startsWith('event:'))type=line.slice(6).trim();else if(line.startsWith('data:'))data.push(line.slice(5).trimStart())}
       if(!data.length)continue
+      // 同一事件可以有多行 data，合并后才是要解析的完整载荷。
       const raw=data.join('\n')
       try{events.push({type,...JSON.parse(raw)})}catch{events.push({type,content:raw})}
     }
@@ -58,6 +59,7 @@ export function runningCall(calls:AgentToolCall[] = [], event:AgentEvent) {
 export type Decision = 'approve'|'reject'
 export function approvalPayload(pending:AgentInterrupt, choices:Decision[]) {
   if (!pending.actions?.length || !pending.interrupt_id) return null
+  // 按服务端给出的操作顺序逐项确认，只回传选择。工具名和参数由 Harness 从检查点读取。
   const decisions = pending.actions.map((_, i) => ({ type: choices[i] }))
   if (decisions.some(d => !['approve', 'reject'].includes(d.type))) return null
   return { interrupt_id: pending.interrupt_id, decisions }
