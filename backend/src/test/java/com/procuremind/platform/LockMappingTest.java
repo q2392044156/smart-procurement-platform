@@ -13,6 +13,7 @@ import com.procuremind.platform.pojo.row.RequisitionStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -30,8 +31,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 或 resultType 退回 map，这里会因为字段为 null 或类型不匹配而失败——
  * 正是当初 {@code lockById} 漏 {@code total_amount} 导致订单提交 500 的那类问题。
  */
-@SpringBootTest
+// JUnit extensions close in reverse order. Flowable needs MySQL during context shutdown.
 @Testcontainers
+@SpringBootTest
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class LockMappingTest {
 
     @Container

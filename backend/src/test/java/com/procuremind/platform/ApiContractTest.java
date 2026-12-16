@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -40,8 +41,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code mvn test -Dtest=ApiContractTest -Dcontract.update=true} 重新生成快照，
  * 并在 PR 里把 json 的 diff 一起提交。
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// JUnit extensions close in reverse order. Flowable needs MySQL during context shutdown.
 @Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ApiContractTest {
     private static final String INTERNAL_TOKEN = "integration-test-internal-token-0123456789";
     private static final Path SNAPSHOT = Path.of("src/test/resources/contract/api-shapes.json");

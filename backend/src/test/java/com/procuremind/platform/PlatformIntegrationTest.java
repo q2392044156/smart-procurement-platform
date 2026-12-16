@@ -3,6 +3,7 @@ package com.procuremind.platform;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -28,8 +29,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 真机集成测试：MySQL + Redis 容器、Flyway 迁移、Flowable 建表、演示账号初始化，
  * 再用 HTTP 覆盖登录、知识库、单号序列、提醒、Agent 工具面权限与幂等、预算拦截、出库扣减。
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// JUnit extensions close in reverse order. Flowable needs MySQL during context shutdown.
 @Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PlatformIntegrationTest {
     private static final String INTERNAL_TOKEN = "integration-test-internal-token-0123456789";
 
