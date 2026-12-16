@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '@/api/http'
 import ChatAttachment from '@/components/ChatAttachment.vue'
-import { SseParser, type AgentEvent, type AgentInterrupt, type AgentMessage, type AgentTodo } from '@/types/agent'
+import { approvalPayload, runningCall, type Decision, SseParser, type AgentEvent, type AgentInterrupt, type AgentMessage, type AgentTodo } from '@/types/agent'
 import { splitAttachments, type Segment } from '@/utils/attachments'
 import { renderMarkdown } from '@/utils/markdown'
 import type { Dict } from '@/types'
@@ -25,6 +25,7 @@ const phaseLabel = ref('等待输入')
 const todos = ref<AgentTodo[]>([])
 const interrupt = ref<AgentInterrupt | null>(null)
 const supplement = ref('')
+const decisions = ref<Decision[]>([])
 const conversations = ref<Dict[]>([])
 const showHistory = ref(false)
 const messageBox = ref<HTMLElement | null>(null)
@@ -75,9 +76,11 @@ async function selectConversation(conversation: Dict) {
       .filter((m: Dict) => m.role === 'user' || m.role === 'assistant')
       .map((m: Dict) => ({ role: m.role, content: m.content || '', toolCalls: m.toolCalls || m.tool_calls || [] }))
     todos.value = []
+    decisions.value = []
+    supplement.value = ''
     interrupt.value = data.interrupt || null
     phase.value = 'done'
-    phaseLabel.value = '历史会话'
+    phaseLabel.value = interrupt.value ? '等待确认' : '历史会话'
     scrollToBottom()
   } catch {
     ElMessage.warning('无法加载该历史会话')
@@ -114,7 +117,7 @@ function newChat() {
 // 发送：空文本或生成中直接忽略；先落用户气泡，再开流式请求
 async function send() {
   const text = input.value.trim()
-  if (!text || loading.value) return
+  if (!text || loading.value || interrupt.value) return
   input.value = ''
   messages.value.push({ role: 'user', content: text })
   await startStream('/api/v1/ai/chat/stream', { message: text, thread_id: threadId.value })
@@ -123,6 +126,7 @@ async function send() {
 // 中断续跑：批准、拒绝、补充信息都走这里，payload 原样回传给 Agent
 async function resume(payload: Record<string, unknown>) {
   if (!interrupt.value || loading.value) return
+  decisions.value = []
   payload = { ...payload, interrupt_id: interrupt.value.interrupt_id }
   interrupt.value = null
   supplement.value = ''
@@ -146,8 +150,8 @@ function scrollToBottom() {
 // 流式主循环：fetch + ReadableStream 逐块交给 SseParser，按事件更新气泡、阶段与工具列表；
 // 异常时保留已生成内容并提示；finally 统一复位 loading 与阶段，并刷新历史列表。
 async function startStream(url: string, body: Dict) {
-  const reply: AgentMessage = { role: 'assistant', content: '', toolCalls: [] }
-  messages.value.push(reply)
+  messages.value.push({ role: 'assistant', content: '', toolCalls: [] })
+  const reply = messages.value[messages.value.length - 1]
   loading.value = true
   phase.value = 'thinking'
   phaseLabel.value = '思考中'
@@ -218,12 +222,12 @@ function handleEvent(event: AgentEvent, reply: AgentMessage) {
       phaseLabel.value = '调用业务工具'
       break
     case 'tool_args': {
-      const tool = [...(reply.toolCalls || [])].reverse().find(x => x.status === 'running')
+      const tool = runningCall(reply.toolCalls, event)
       if (tool) tool.args += String(event.args || '')
       break
     }
     case 'tool_result': {
-      const tool = [...(reply.toolCalls || [])].reverse().find(x => x.status === 'running' && (!event.name || x.name === event.name))
+      const tool = runningCall(reply.toolCalls, event)
       if (tool) {
         tool.result = String(event.content || '')
         tool.status = 'done'
@@ -236,7 +240,9 @@ function handleEvent(event: AgentEvent, reply: AgentMessage) {
       break
     }
     case 'interrupt':
+      decisions.value = []
       interrupt.value = event as unknown as AgentInterrupt
+      phaseLabel.value = '等待确认'
       break
     case 'review_result':
       phase.value = 'reviewing'
@@ -249,10 +255,17 @@ function handleEvent(event: AgentEvent, reply: AgentMessage) {
       threadId.value = String(event.thread_id || threadId.value)
       if (!event.interrupted) {
         phase.value = 'done'
-        phaseLabel.value = '已完成'
+        phaseLabel.value = event.failed ? '执行失败' : '已完成'
       }
       break
   }
+}
+
+function decide(single?:Decision) {
+  if (!interrupt.value) return
+  const payload = approvalPayload(interrupt.value, single ? [single] : decisions.value)
+  if (payload) return resume(payload)
+  ElMessage.warning('请逐项选择批准或拒绝')
 }
 
 function submitSupplement() {
@@ -287,18 +300,18 @@ function markdown(text: string) {
       <div class="head-actions">
         <el-tag :type="available ? 'success' : 'info'">{{ available ? 'Agent 已连接' : 'Agent 未启用' }}</el-tag>
         <el-button @click="showHistory = !showHistory">历史会话</el-button>
-        <el-button type="primary" plain @click="newChat">新会话</el-button>
+        <el-button type="primary" plain :disabled="loading" @click="newChat">新会话</el-button>
       </div>
     </div>
     <div class="workspace">
       <aside v-if="showHistory" class="history panel">
         <b>历史会话</b>
         <div v-for="c in conversations" :key="c.thread_id" :class="['history-item', { active: c.thread_id === threadId }]">
-          <button class="history-open" :title="c.title || '新会话'" @click="selectConversation(c)">
+          <button class="history-open" :disabled="loading" :title="c.title || '新会话'" @click="selectConversation(c)">
             {{ c.title || '新会话' }}
             <small>{{ formatBeijingTime(c.updated_at || c.updatedAt) }}</small>
           </button>
-          <button class="history-delete" title="删除会话" @click.stop="removeConversation(c)">✕</button>
+          <button class="history-delete" :disabled="loading" title="删除会话" @click.stop="removeConversation(c)">✕</button>
         </div>
         <div v-if="!conversations.length" class="empty-note">暂无历史</div>
       </aside>
@@ -349,11 +362,16 @@ function markdown(text: string) {
             <div v-for="(action, i) in interrupt.actions" :key="i">
               <p>{{ i + 1 }}. <b>{{ action.name }}</b></p>
               <pre>{{ json(action.args) }}</pre>
+              <el-radio-group v-if="(interrupt.actions?.length || 0) > 1" v-model="decisions[i]">
+                <el-radio value="approve">批准</el-radio>
+                <el-radio value="reject">拒绝</el-radio>
+              </el-radio-group>
             </div>
-            <div>
-              <el-button type="success" @click="resume({ decisions: interrupt.actions?.map(() => ({ type: 'approve' })) })">全部批准</el-button>
-              <el-button type="danger" plain @click="resume({ decisions: interrupt.actions?.map(() => ({ type: 'reject' })) })">全部拒绝</el-button>
+            <div v-if="interrupt.actions?.length === 1">
+              <el-button type="success" :disabled="loading" @click="decide('approve')">批准执行</el-button>
+              <el-button type="danger" plain :disabled="loading" @click="decide('reject')">拒绝</el-button>
             </div>
+            <el-button v-else type="primary" :disabled="loading" @click="decide()">提交逐项决定</el-button>
           </section>
           <section v-if="interrupt?.interrupt_type === 'order_info_supplement'" class="interrupt supplement">
             <h3>需要补充信息</h3>

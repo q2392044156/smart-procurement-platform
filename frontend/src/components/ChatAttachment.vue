@@ -19,6 +19,7 @@ let attempts = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
 // 下载地址按文件名编码拼接，中文名与空格都要 encodeURIComponent
+const displayName = computed(() => props.attachment.name.replace(/^[a-f0-9]{32}_/, ''))
 const downloadPath = computed(() => `/ai/files/${encodeURIComponent(props.attachment.name)}`)
 // 已知字节数才展示体积，文件未取到时留空，避免显示 0 KB
 const sizeText = computed(() => (size.value > 0 ? `${(size.value / 1024).toFixed(1)} KB` : ''))
@@ -67,7 +68,7 @@ function download() {
   if (!objectUrl.value) return
   const link = document.createElement('a')
   link.href = objectUrl.value
-  link.download = props.attachment.name
+  link.download = displayName.value
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -85,7 +86,7 @@ function download() {
   </figure>
   <div v-else class="chat-attachment file">
     <div class="meta">
-      <span class="name">{{ attachment.name }}</span>
+      <span class="name">{{ displayName }}</span>
       <small>{{ state === 'loading' ? '文件准备中…' : state === 'error' ? '文件暂时无法下载' : sizeText }}</small>
     </div>
     <el-button size="small" type="primary" plain :disabled="state !== 'ready'" @click="download">下载</el-button>

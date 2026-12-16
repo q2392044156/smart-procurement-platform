@@ -48,3 +48,17 @@ export class SseParser {
     return events
   }
 }
+
+/** 优先通过调用 ID 匹配，兼容旧服务未附带 ID 的事件。 */
+export function runningCall(calls:AgentToolCall[] = [], event:AgentEvent) {
+  return [...calls].reverse().find(call => call.status === 'running' &&
+    (event.id ? call.id === event.id : !event.name || call.name === event.name))
+}
+
+export type Decision = 'approve'|'reject'
+export function approvalPayload(pending:AgentInterrupt, choices:Decision[]) {
+  if (!pending.actions?.length || !pending.interrupt_id) return null
+  const decisions = pending.actions.map((_, i) => ({ type: choices[i] }))
+  if (decisions.some(d => !['approve', 'reject'].includes(d.type))) return null
+  return { interrupt_id: pending.interrupt_id, decisions }
+}
